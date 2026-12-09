@@ -1,0 +1,47 @@
+name: Fabriquer MatOs.iso
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  iso:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - name: Liberer de la place
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache
+      - name: Fabriquer l'ISO
+        run: |
+          unzip -q MatOs-ISO.zip
+          sudo bash MatOs-ISO/creer-iso.sh
+          mkdir sortie && sudo mv "$HOME"/MatOs.iso* sortie/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MatOs-ISO
+          path: sortie/
+          compression-level: 0
+      - name: Essai d'installation sur un disque virtuel
+        run: |
+          sudo apt-get install -y qemu-system-x86 gdisk parted dosfstools squashfs-tools
+          mkdir -p essai iso
+          sudo mount -o loop,ro sortie/MatOs.iso iso
+          truncate -s 20G disque.img
+          L=$(sudo losetup -fP --show disque.img)
+          echo essai1234 | sudo MATOS_ESSAI=1 SQUASH="$PWD/iso/casper/filesystem.squashfs" \
+              bash MatOs-ISO/matos-install "$L" essai || { sudo tail -60 /var/log/matos-install.log; exit 1; }
+          sudo losetup -d "$L"
+          sudo umount iso
+      - name: Photos du demarrage (ISO puis disque installe)
+        run: |
+          photo() {
+            nom=$1; shift
+            (sleep 150; echo "screendump essai/$nom.png -f png"; sleep 5; echo quit) |
+              sudo qemu-system-x86_64 -enable-kvm -m 4096 -smp 2 -vga std -display none -monitor stdio "$@"
+          }
+          photo iso -cdrom sortie/MatOs.iso -boot d
+          photo disque-installe -drive file=disque.img,format=raw
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Photos-essai
+          path: essai/
